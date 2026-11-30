@@ -37,6 +37,14 @@ PUMPFUN_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"  # pump.fun prog
 
 SOL_USD_FALLBACK = 150.0  # used only if price lookup fails
 
+# Receiving one of these in a trade's `to` side is a SELL of the memecoin, not a
+# buy — used to classify wallet_buys without a side field.
+_QUOTE_MINTS = {
+    "So11111111111111111111111111111111111111112",  # wSOL
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",  # USDC
+    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",  # USDT
+}
+
 
 class HeliusFeed(Feed):
     name = "helius"
@@ -257,21 +265,21 @@ class HeliusFeed(Feed):
                 trades = data
             if trades is not None:
                 for t in trades:
-                    # a buy = type/side 'buy', or the 'to' token is non-SOL
-                    side = (t.get("type") or t.get("side") or "").lower()
+                    # Real ST shape: {from:{token:{address,symbol}}, to:{token:
+                    # {address,symbol}}, volume:{usd}, time}. There is no side
+                    # field — a BUY is when the wallet RECEIVED the non-SOL token
+                    # (to.token is the memecoin, from.token is SOL/stable).
+                    to_tok = ((t.get("to") or {}).get("token") or {})
+                    mint = to_tok.get("address") or to_tok.get("mint")
+                    if not mint or mint in _QUOTE_MINTS:
+                        continue   # received SOL/USDC = a sell, not a buy
                     ts = t.get("time") or t.get("timestamp") or 0
                     ts = float(ts)/1000 if ts > 1e12 else float(ts or 0)
                     if ts and ts < since_ts:
                         continue
-                    mint = (t.get("mint") or t.get("token")
-                            or (t.get("to") or {}).get("token", {}).get("address")
-                            or (t.get("to") or {}).get("address"))
-                    if side and side != "buy":
-                        continue
-                    if mint:
-                        out.append({"wallet": w, "mint": mint,
-                                    "usd": float(t.get("volume") or t.get("volumeUsd") or 0),
-                                    "ts": ts})
+                    vol = t.get("volume")
+                    usd = float(vol.get("usd") if isinstance(vol, dict) else (vol or 0))
+                    out.append({"wallet": w, "mint": mint, "usd": usd, "ts": ts})
                 continue
             # fallback: throttled Helius RPC (budget-capped)
             for tx in self._rpc_tx_history(w, limit=8):
@@ -285,17 +293,36 @@ class HeliusFeed(Feed):
 
     # ── HOLDER FLOW ──────────────────────────────────────────────────────
     def holders(self, mint: str) -> dict:
+        """Real SolanaTracker shape: {total, accounts:[{wallet,amount,value,
+        percentage}]}. The API has NO 'newHolders'/'buyPressure' fields, so we
+        derive a health signal from the top-100 distribution instead:
+          - count:        total holders (more = more organic interest)
+          - new_recent:   holder count (proxy — the more holders a brand-new
+                          token already has, the faster it's attracting buyers)
+          - buy_pressure: 1 - top10 concentration, in [0,1]. A token whose top
+                          10 wallets hold most of supply is whale-controlled
+                          (low pressure / dump risk); a well-spread book means
+                          broad accumulation (high pressure). This is a
+                          distribution proxy, not true order-flow."""
         data = self._st(f"/tokens/{mint}/holders")
         if isinstance(data, dict):
-            return {
-                "count": int(data.get("total") or 0),
-                "new_recent": int(data.get("newHolders") or 0),
-                "buy_pressure": float(data.get("buyPressure") or 0),
-            }
+            total = int(data.get("total") or 0)
+            accounts = data.get("accounts") or []
+            top10_pct = 0.0
+            for a in accounts[:10]:
+                p = a.get("percentage")
+                if p is None:
+                    v = (a.get("value") or {})
+                    p = 0
+                top10_pct += float(p or 0)
+            # percentage field is 0-100; clamp and invert for a 0-1 pressure
+            top10_frac = min(max(top10_pct / 100.0, 0.0), 1.0)
+            buy_pressure = round(1.0 - top10_frac, 3)
+            return {"count": total, "new_recent": total, "buy_pressure": buy_pressure}
         # fallback: Helius DAS token accounts count (coarse holder count, no flow)
         res = self._rpc("getTokenLargestAccounts", [mint])
         if res and res.get("value"):
-            return {"count": len(res["value"]), "new_recent": 0, "buy_pressure": 0.0}
+            return {"count": len(res["value"]), "new_recent": len(res["value"]), "buy_pressure": 0.0}
         return {"count": 0, "new_recent": 0, "buy_pressure": 0.0}
 
     # ── RUG GATE ─────────────────────────────────────────────────────────
