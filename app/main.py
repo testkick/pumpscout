@@ -183,6 +183,40 @@ def healthz():
     }
 
 
+# ── diagnostics: why are candidates scoring 0? (no auth; read-only counts) ──
+@app.get("/api/diag")
+def api_diag():
+    cfg = store.get_settings()
+    now = time.time()
+    with store.db() as conn:
+        wallets = conn.execute("SELECT COUNT(*) n FROM watch_wallets").fetchone()["n"]
+        wkinds = {r["kind"]: r["n"] for r in conn.execute(
+            "SELECT kind, COUNT(*) n FROM watch_wallets GROUP BY kind").fetchall()}
+        idx_total = conn.execute("SELECT COUNT(*) n FROM whale_buys_index").fetchone()["n"]
+        idx_fresh = conn.execute("SELECT COUNT(*) n FROM whale_buys_index WHERE ts>=?",
+                                 (now - cfg.get("kol_window_secs", 3600),)).fetchone()["n"]
+        # last 10 candidates with their full signal breakdown
+        rows = conn.execute("""SELECT symbol, bounce, whale_buys, kol_buys, new_holders,
+            buy_pressure, rug_pass, bundle_clusters, score, decision
+            FROM candidates ORDER BY ts DESC LIMIT 10""").fetchall()
+        # of candidates that PASSED the rug gate, what do their signals look like?
+        passed = conn.execute("""SELECT COUNT(*) n,
+            SUM(whale_buys) wb, SUM(kol_buys) kb, SUM(new_holders) nh,
+            AVG(buy_pressure) bp, SUM(bounce) bo
+            FROM candidates WHERE rug_pass=1""").fetchone()
+    return {
+        "watch_wallets": wallets, "wallet_kinds": wkinds,
+        "whale_index_total_rows": idx_total,
+        "whale_index_fresh_in_window": idx_fresh,
+        "kol_window_secs": cfg.get("kol_window_secs"),
+        "whale_index_refresh_secs": cfg.get("whale_index_refresh_secs"),
+        "last_whale_index_secs_ago": round(now - _STATE.get("last_whale_index", 0)) if _STATE.get("last_whale_index") else "never run",
+        "rug_passed_candidates": dict(passed) if passed else {},
+        "last_10_candidates": [dict(r) for r in rows],
+        "feed_error": _STATE.get("feed_error"),
+    }
+
+
 # ── data APIs for the dashboard ────────────────────────────────────────────
 @app.get("/api/settings")
 def api_settings(request: Request):
