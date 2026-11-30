@@ -106,7 +106,7 @@ def init():
         "daily_credit_budget": ({70, 5000, 5500}, DEFAULT_SETTINGS["daily_credit_budget"]),
         "scout_interval_secs": ({900}, DEFAULT_SETTINGS["scout_interval_secs"]),
         "max_candidates_per_sweep": ({8}, DEFAULT_SETTINGS["max_candidates_per_sweep"]),
-        "whale_index_refresh_secs": ({1800, 3600}, DEFAULT_SETTINGS["whale_index_refresh_secs"]),
+        "whale_index_refresh_secs": ({600, 3600}, DEFAULT_SETTINGS["whale_index_refresh_secs"]),
         "credit_saver": ({True}, DEFAULT_SETTINGS["credit_saver"]),
         "min_score": ({4.0}, DEFAULT_SETTINGS["min_score"]),
         "watch_wallet_target": ({60, 210}, DEFAULT_SETTINGS["watch_wallet_target"]),
@@ -138,10 +138,12 @@ DEFAULT_SETTINGS = {
     "scout_interval_secs": 45,         # REST discovery poll (primary path on Advanced)
     "stream_scout_interval_secs": 20,  # used only if Datastream is live (Premium+)
     "max_candidates_per_sweep": 6,     # cap enrichment calls per sweep (~4 calls each)
-    # Whale-index on REST is the budget-heavy part (1 call/wallet/refresh). At 20
-    # wallets every 10min that's ~2,880/day — fresh enough that a whale buy is
-    # still inside the (now 1h) scoring window, and well within budget.
-    "whale_index_refresh_secs": 600,   # refresh every 10 min
+    # Whale-index on REST is the budget-heavy part (1 call/wallet/refresh).
+    # FRESHNESS profile for sniping: 60 wallets refreshed every 30 min =
+    # ~2,880/day, which fits the budget AND keeps whale buys current (a buy
+    # you hear about 2h late is useless for a 30-min memecoin). Freshness beats
+    # breadth on REST; the real breadth+freshness combo needs Datastream.
+    "whale_index_refresh_secs": 1800,  # refresh every 30 min
     "kol_window_secs": 3600,           # score on whale/KOL buys in the last hour
     "credit_saver": False,             # Advanced: enrichment affordable; keep bundle_hunter on
     # Base load (discovery ~1,920 + whale-index ~2,880 = ~4,800/day) leaves the
@@ -168,7 +170,7 @@ DEFAULT_SETTINGS = {
     # data provider (bound once you name your key)
     "data_provider": "unset",          # helius | birdeye | moralis | unset
     # WALLET DISCOVERY (auto-populate the watch list from SolanaTracker)
-    "watch_wallet_target": 20,   # 20 keeps whale-index refresh inside the budget
+    "watch_wallet_target": 60,   # freshness profile: 60 wallets @ 30-min refresh fits budget
     "discover_min_win_rate": 0.55,
     "discover_min_trades": 20,
     "discover_days": 30,
