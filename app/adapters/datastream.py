@@ -128,6 +128,8 @@ class StreamFeed:
                 await asyncio.sleep(15)
                 continue
             url = f"{WSS_BASE}/{key}"
+            msgs_this_conn = 0
+            conn_opened = time.time()
             try:
                 async with websockets.connect(url, ping_interval=None,
                                                max_size=2**20) as ws:
@@ -140,6 +142,7 @@ class StreamFeed:
                                  f"connected — joined {len(self._joined)} rooms")
                     backoff = 1.0
                     async for raw in ws:
+                        msgs_this_conn += 1
                         await self._handle(ws, raw)
                         # keep wallet rooms in sync as the watch list grows
                         await self._sync_rooms(ws)
@@ -155,6 +158,20 @@ class StreamFeed:
                     self.last_error = ("Datastream not available on this plan "
                                        "(needs Premium+) — running REST-only")
                     self._scribe("Datastream", "info", self.last_error)
+                    return
+                # Entitlement gate without an HTTP error: the socket opens, then
+                # the server closes it cleanly (1000) within seconds having sent
+                # NO data. On Advanced, Datastream is Premium+ — that's this
+                # pattern. Treat a short, data-free connection as "not entitled"
+                # and go dormant instead of reconnecting every 30s forever.
+                if msgs_this_conn == 0 and (time.time() - conn_opened) < 10:
+                    self._empty_closes = getattr(self, "_empty_closes", 0) + 1
+                    if self._empty_closes >= 2:
+                        self.available = False
+                        self.last_error = ("Datastream connects then closes with no "
+                                           "data (needs Premium+) — running REST-only")
+                        self._scribe("Datastream", "info", self.last_error)
+                        return
                     return
                 self.reconnects += 1
                 self._scribe("Datastream", "error",

@@ -103,11 +103,13 @@ def init():
     # plan changes (Free → 200K stream-assumed → Advanced REST-primary).
     MIGRATE = {
         # key: (set of old defaults to replace) -> new default
-        "daily_credit_budget": ({70, 5000}, DEFAULT_SETTINGS["daily_credit_budget"]),
+        "daily_credit_budget": ({70, 5000, 5500}, DEFAULT_SETTINGS["daily_credit_budget"]),
         "scout_interval_secs": ({900}, DEFAULT_SETTINGS["scout_interval_secs"]),
         "max_candidates_per_sweep": ({8}, DEFAULT_SETTINGS["max_candidates_per_sweep"]),
-        "whale_index_refresh_secs": ({1800}, DEFAULT_SETTINGS["whale_index_refresh_secs"]),
+        "whale_index_refresh_secs": ({1800, 3600}, DEFAULT_SETTINGS["whale_index_refresh_secs"]),
         "credit_saver": ({True}, DEFAULT_SETTINGS["credit_saver"]),
+        "min_score": ({4.0}, DEFAULT_SETTINGS["min_score"]),
+        "watch_wallet_target": ({60, 210}, DEFAULT_SETTINGS["watch_wallet_target"]),
     }
     with db() as conn:
         row = conn.execute("SELECT v FROM kv WHERE k='settings'").fetchone()
@@ -117,8 +119,9 @@ def init():
             for k, (olds, new) in MIGRATE.items():
                 if s.get(k) in olds and s.get(k) != new:
                     s[k] = new; changed = True
-            if "stream_scout_interval_secs" not in s:
-                s["stream_scout_interval_secs"] = DEFAULT_SETTINGS["stream_scout_interval_secs"]; changed = True
+            for k in ("stream_scout_interval_secs", "kol_window_secs"):
+                if k not in s:
+                    s[k] = DEFAULT_SETTINGS[k]; changed = True
             if changed:
                 with db() as conn:
                     conn.execute("UPDATE kv SET v=? WHERE k='settings'", (json.dumps(s),))
@@ -135,15 +138,23 @@ DEFAULT_SETTINGS = {
     "scout_interval_secs": 45,         # REST discovery poll (primary path on Advanced)
     "stream_scout_interval_secs": 20,  # used only if Datastream is live (Premium+)
     "max_candidates_per_sweep": 6,     # cap enrichment calls per sweep (~4 calls each)
-    "whale_index_refresh_secs": 3600,  # whale-index refresh hourly (~60 calls/refresh)
+    # Whale-index on REST is the budget-heavy part (1 call/wallet/refresh). At 20
+    # wallets every 10min that's ~2,880/day — fresh enough that a whale buy is
+    # still inside the (now 1h) scoring window, and well within budget.
+    "whale_index_refresh_secs": 600,   # refresh every 10 min
+    "kol_window_secs": 3600,           # score on whale/KOL buys in the last hour
     "credit_saver": False,             # Advanced: enrichment affordable; keep bundle_hunter on
-    "daily_credit_budget": 5500,       # hard stop under the ~6.6K/day Advanced ceiling
+    # Base load (discovery ~1,920 + whale-index ~2,880 = ~4,800/day) leaves the
+    # rest for enrichment. 6,200 stays under the ~6,600/day plan ceiling.
+    "daily_credit_budget": 6200,       # hard stop under the ~6.6K/day Advanced ceiling
     "starting_equity_usd": 1000.0,     # paper bankroll
     # SIZER
     "equity_frac_per_trade": 0.015,    # 1.5% of equity per trade (your "1-2%")
     "max_concurrent_positions": 8,
-    # SCORE GATE — how many signals a candidate needs to get bought
-    "min_score": 4.0,
+    # SCORE GATE — how many signals a candidate needs to get bought. On REST the
+    # whale signal is necessarily thinner (polled, not streamed), so 3.0 lets
+    # holder-flow + bounce + a whale or two carry a buy; raise it if too loose.
+    "min_score": 3.0,
     # RUG GATE
     "require_rug_pass": True,
     # BUNDLE HUNTER
@@ -157,7 +168,7 @@ DEFAULT_SETTINGS = {
     # data provider (bound once you name your key)
     "data_provider": "unset",          # helius | birdeye | moralis | unset
     # WALLET DISCOVERY (auto-populate the watch list from SolanaTracker)
-    "watch_wallet_target": 60,   # smaller on Free tier (leaderboard paging costs credits)
+    "watch_wallet_target": 20,   # 20 keeps whale-index refresh inside the budget
     "discover_min_win_rate": 0.55,
     "discover_min_trades": 20,
     "discover_days": 30,
