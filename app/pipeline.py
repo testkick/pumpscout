@@ -40,8 +40,11 @@ def discover_wallets(feed, cfg: dict) -> int:
 
 
 # ── 1. PUMP SCOUT ─────────────────────────────────────────────────────────
-def pump_scout(feed, since_ts: float) -> list:
-    toks = feed.new_tokens(since_ts)
+def pump_scout(feed, since_ts: float, toks=None) -> list:
+    # toks may be supplied by the Datastream buffer (push, zero-credit). Fall
+    # back to a REST poll only when the stream gave us nothing (e.g. socket down).
+    if toks is None:
+        toks = feed.new_tokens(since_ts)
     fresh = []
     with store.db() as conn:
         for t in toks:

@@ -97,15 +97,36 @@ def init():
         CREATE INDEX IF NOT EXISTS idx_wbi_mint ON whale_buys_index(mint);
         CREATE INDEX IF NOT EXISTS idx_wbi_ts ON whale_buys_index(ts);
         """)
+    # One-time migration off the Free-tier credit ceiling now that the 200K plan
+    # + Datastream are in play. Only rewrites the two values if they still hold
+    # the old Free defaults, so a user who tuned them is left alone.
+    with db() as conn:
+        row = conn.execute("SELECT v FROM kv WHERE k='settings'").fetchone()
+    if row:
+        try:
+            s = json.loads(row["v"])
+            changed = False
+            if s.get("daily_credit_budget") == 70:
+                s["daily_credit_budget"] = DEFAULT_SETTINGS["daily_credit_budget"]; changed = True
+            if s.get("credit_saver") is True:
+                s["credit_saver"] = DEFAULT_SETTINGS["credit_saver"]; changed = True
+            if "stream_scout_interval_secs" not in s:
+                s["stream_scout_interval_secs"] = DEFAULT_SETTINGS["stream_scout_interval_secs"]; changed = True
+            if changed:
+                with db() as conn:
+                    conn.execute("UPDATE kv SET v=? WHERE k='settings'", (json.dumps(s),))
+        except Exception:
+            pass
 
 # ── settings ──────────────────────────────────────────────────────────────
 DEFAULT_SETTINGS = {
     "dry_run": True,                   # paper by default — turn off only when you mean it
-    "scout_interval_secs": 900,        # PUMP SCOUT every 15 min (Free-tier friendly)
-    "max_candidates_per_sweep": 8,     # cap ST calls per sweep (credit budget)
-    "whale_index_refresh_secs": 1800,  # refresh the whale-buy index every 30 min
-    "credit_saver": True,              # Free tier: skip the most expensive modules
-    "daily_credit_budget": 70,         # hard stop: pause sweeps once spent (Free=2.5K/mo)
+    "scout_interval_secs": 900,        # REST fallback cadence when the stream is DOWN
+    "stream_scout_interval_secs": 20,  # fast cadence when Datastream is live (discovery is free)
+    "max_candidates_per_sweep": 8,     # cap enrichment calls per sweep (credit budget)
+    "whale_index_refresh_secs": 1800,  # REST whale-index refresh — fallback only (stream feeds it live)
+    "credit_saver": False,             # 200K plan: enrichment affordable; keep bundle_hunter on
+    "daily_credit_budget": 5000,       # ~200K/mo plan → ~6.6K/day; 5K leaves headroom
     "starting_equity_usd": 1000.0,     # paper bankroll
     # SIZER
     "equity_frac_per_trade": 0.015,    # 1.5% of equity per trade (your "1-2%")

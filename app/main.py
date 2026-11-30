@@ -10,10 +10,13 @@ from fastapi.staticfiles import StaticFiles
 
 from . import store, trade, pipeline
 from .adapters import get_feed
+from .adapters.datastream import StreamFeed
 
 app = FastAPI(title="PumpScout")
 _STATE = {"last_scout": 0.0, "last_manage": 0.0, "scheduler_alive": 0.0,
           "last_scout_result": {}, "last_error": None, "feed_error": None}
+# The push feed (Datastream). Created at startup, drained by the scout.
+_STREAM: StreamFeed | None = None
 
 
 # ── background scheduler ───────────────────────────────────────────────────
@@ -51,15 +54,28 @@ async def scheduler():
             credit_ok = _STATE.get("credit_used", 0) < budget
 
             # PUMP SCOUT + evaluate, every scout_interval_secs (if budget remains)
-            if credit_ok and now - _STATE["last_scout"] >= cfg["scout_interval_secs"]:
+            # Keep the stream's wallet rooms in sync with the watch list, so
+            # whale/KOL buys stream straight into the index (zero credits).
+            stream_live = bool(_STREAM and _STREAM.connected)
+            if _STREAM is not None and now - _STATE.get("last_wallet_sync", 0) >= 60:
+                _STATE["last_wallet_sync"] = now
+                await asyncio.to_thread(_sync_stream_wallets)
+
+            # When the stream is live, discovery is free and real-time, so sweep
+            # on the fast cadence; only per-candidate enrichment costs credits.
+            interval = cfg.get("stream_scout_interval_secs", 20) if stream_live \
+                       else cfg["scout_interval_secs"]
+            if credit_ok and now - _STATE["last_scout"] >= interval:
                 _STATE["last_scout"] = now
                 since = now - cfg["scout_interval_secs"] * 2
-                # refresh the whale-buy index on its own cadence (bulk, cheap)
-                if now - _STATE.get("last_whale_index", 0) >= cfg.get("whale_index_refresh_secs", 1800):
+                # REST whale-index refresh is only needed as a fallback when the
+                # stream is down; when live, wallet buys stream in continuously.
+                if not stream_live and now - _STATE.get("last_whale_index", 0) >= cfg.get("whale_index_refresh_secs", 1800):
                     _STATE["last_whale_index"] = now
                     await asyncio.to_thread(pipeline.refresh_whale_index, feed, cfg)
 
-                fresh = await asyncio.to_thread(pipeline.pump_scout, feed, since)
+                toks = _STREAM.drain_new_tokens() if stream_live else None
+                fresh = await asyncio.to_thread(pipeline.pump_scout, feed, since, toks)
                 bought = 0
                 cap = cfg.get("max_candidates_per_sweep", 8)
                 for tok in fresh[:cap]:                 # cap ST calls per sweep
@@ -88,9 +104,21 @@ async def scheduler():
         await asyncio.sleep(5)
 
 
+def _sync_stream_wallets():
+    """Push the current watch list into the stream so it joins a room per wallet."""
+    if _STREAM is None:
+        return
+    with store.db() as conn:
+        rows = conn.execute("SELECT address, kind FROM watch_wallets").fetchall()
+    _STREAM.set_wallets([{"address": r["address"], "kind": r["kind"]} for r in rows])
+
+
 @app.on_event("startup")
 async def _startup():
+    global _STREAM
     store.init()
+    _STREAM = StreamFeed(store, scribe=store.scribe)
+    asyncio.create_task(_STREAM.run_forever())
     asyncio.create_task(scheduler())
 
 
@@ -139,6 +167,7 @@ def healthz():
         "equity": round(trade.current_equity(cfg), 2),
         "credits_used_today": _STATE.get("credit_used", 0),
         "daily_credit_budget": cfg.get("daily_credit_budget", 70),
+        "stream": _STREAM.status() if _STREAM else {"connected": False, "last_error": "not started"},
     }
 
 
