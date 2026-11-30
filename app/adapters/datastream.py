@@ -79,6 +79,7 @@ class StreamFeed:
         self.tokens_seen = 0
         self.buys_indexed = 0
         self.reconnects = 0
+        self.available = True   # False once we learn Datastream isn't on this plan
 
     # ── wallet set: scheduler pushes the watch list in; we join a room each ──
     def set_wallets(self, wallets: list[dict]):
@@ -101,6 +102,8 @@ class StreamFeed:
 
     def status(self) -> dict:
         return {
+            "available": self.available,
+            "mode": "stream" if self.connected else ("rest-only" if not self.available else "connecting"),
             "connected": self.connected,
             "last_msg_secs_ago": round(time.time() - self.last_msg_ts) if self.last_msg_ts else None,
             "tokens_seen": self.tokens_seen,
@@ -143,12 +146,37 @@ class StreamFeed:
             except Exception as e:
                 self.connected = False
                 self.last_error = f"{type(e).__name__}: {e}"
+                # A rejected handshake (401/403/426/1008) means Datastream isn't
+                # on this plan (it starts at Premium) OR the key is wrong. Either
+                # way, reconnecting won't help — go dormant and stop spamming the
+                # log. The app runs REST-only; this flips on if the plan changes.
+                if self._is_plan_gate(e):
+                    self.available = False
+                    self.last_error = ("Datastream not available on this plan "
+                                       "(needs Premium+) — running REST-only")
+                    self._scribe("Datastream", "info", self.last_error)
+                    return
                 self.reconnects += 1
                 self._scribe("Datastream", "error",
                              f"disconnected ({self.last_error}) — reconnect in {backoff:.0f}s")
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 30.0)
         self.connected = False
+
+    @staticmethod
+    def _is_plan_gate(e: Exception) -> bool:
+        """True if the handshake was rejected for auth/plan reasons (not a
+        transient network blip we should retry)."""
+        status = getattr(e, "status_code", None) or getattr(e, "status", None)
+        if status is None:
+            resp = getattr(e, "response", None)
+            status = getattr(resp, "status_code", None)
+        if status in (401, 403, 426, 1008):
+            return True
+        s = str(e).lower()
+        return any(k in s for k in ("401", "403", "426", "unauthorized",
+                                    "forbidden", "invalid api", "upgrade required",
+                                    "payment required", "not allowed"))
 
     async def _sync_rooms(self, ws):
         want = self._desired_rooms | self._wallet_rooms()

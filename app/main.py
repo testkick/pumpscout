@@ -65,6 +65,17 @@ async def scheduler():
             # on the fast cadence; only per-candidate enrichment costs credits.
             interval = cfg.get("stream_scout_interval_secs", 20) if stream_live \
                        else cfg["scout_interval_secs"]
+            # BUDGET PACING (REST-primary only): if we're burning the daily budget
+            # faster than real time, stretch the interval so 5,500 calls last ~24h
+            # instead of front-loading the morning and going dark by afternoon.
+            if not stream_live and budget > 0:
+                secs_into_day = (now % 86400)
+                ideal_used = budget * (secs_into_day / 86400)      # linear target
+                used = _STATE.get("credit_used", 0)
+                if ideal_used > 0 and used > ideal_used:
+                    # ahead of pace → slow down proportionally (cap 4× base)
+                    interval = min(interval * (used / ideal_used), interval * 4)
+            _STATE["effective_interval"] = round(interval)
             if credit_ok and now - _STATE["last_scout"] >= interval:
                 _STATE["last_scout"] = now
                 since = now - cfg["scout_interval_secs"] * 2
@@ -167,6 +178,7 @@ def healthz():
         "equity": round(trade.current_equity(cfg), 2),
         "credits_used_today": _STATE.get("credit_used", 0),
         "daily_credit_budget": cfg.get("daily_credit_budget", 70),
+        "effective_scout_interval_secs": _STATE.get("effective_interval"),
         "stream": _STREAM.status() if _STREAM else {"connected": False, "last_error": "not started"},
     }
 

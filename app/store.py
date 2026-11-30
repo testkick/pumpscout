@@ -97,19 +97,26 @@ def init():
         CREATE INDEX IF NOT EXISTS idx_wbi_mint ON whale_buys_index(mint);
         CREATE INDEX IF NOT EXISTS idx_wbi_ts ON whale_buys_index(ts);
         """)
-    # One-time migration off the Free-tier credit ceiling now that the 200K plan
-    # + Datastream are in play. Only rewrites the two values if they still hold
-    # the old Free defaults, so a user who tuned them is left alone.
+    # Settings migration. Lifts an existing DB onto the current plan's tuning.
+    # Each rule only fires if the stored value is a KNOWN prior default, so a
+    # value the user tuned by hand is left alone. Rules are cumulative across
+    # plan changes (Free → 200K stream-assumed → Advanced REST-primary).
+    MIGRATE = {
+        # key: (set of old defaults to replace) -> new default
+        "daily_credit_budget": ({70, 5000}, DEFAULT_SETTINGS["daily_credit_budget"]),
+        "scout_interval_secs": ({900}, DEFAULT_SETTINGS["scout_interval_secs"]),
+        "max_candidates_per_sweep": ({8}, DEFAULT_SETTINGS["max_candidates_per_sweep"]),
+        "whale_index_refresh_secs": ({1800}, DEFAULT_SETTINGS["whale_index_refresh_secs"]),
+        "credit_saver": ({True}, DEFAULT_SETTINGS["credit_saver"]),
+    }
     with db() as conn:
         row = conn.execute("SELECT v FROM kv WHERE k='settings'").fetchone()
     if row:
         try:
-            s = json.loads(row["v"])
-            changed = False
-            if s.get("daily_credit_budget") == 70:
-                s["daily_credit_budget"] = DEFAULT_SETTINGS["daily_credit_budget"]; changed = True
-            if s.get("credit_saver") is True:
-                s["credit_saver"] = DEFAULT_SETTINGS["credit_saver"]; changed = True
+            s = json.loads(row["v"]); changed = False
+            for k, (olds, new) in MIGRATE.items():
+                if s.get(k) in olds and s.get(k) != new:
+                    s[k] = new; changed = True
             if "stream_scout_interval_secs" not in s:
                 s["stream_scout_interval_secs"] = DEFAULT_SETTINGS["stream_scout_interval_secs"]; changed = True
             if changed:
@@ -121,12 +128,16 @@ def init():
 # ── settings ──────────────────────────────────────────────────────────────
 DEFAULT_SETTINGS = {
     "dry_run": True,                   # paper by default — turn off only when you mean it
-    "scout_interval_secs": 900,        # REST fallback cadence when the stream is DOWN
-    "stream_scout_interval_secs": 20,  # fast cadence when Datastream is live (discovery is free)
-    "max_candidates_per_sweep": 8,     # cap enrichment calls per sweep (credit budget)
-    "whale_index_refresh_secs": 1800,  # REST whale-index refresh — fallback only (stream feeds it live)
-    "credit_saver": False,             # 200K plan: enrichment affordable; keep bundle_hunter on
-    "daily_credit_budget": 5000,       # ~200K/mo plan → ~6.6K/day; 5K leaves headroom
+    # REST-primary (Advanced plan, 200K req/mo ≈ 6.6K/day; Datastream needs Premium).
+    # Budget per day: discovery 1 call/sweep + enrichment ~4 calls × candidates.
+    # At 45s discovery = ~1,920 calls/day; whale-index ~60/refresh × 24 = ~1,440;
+    # enrichment the rest. 5,500 cap keeps a safe margin under 6,600.
+    "scout_interval_secs": 45,         # REST discovery poll (primary path on Advanced)
+    "stream_scout_interval_secs": 20,  # used only if Datastream is live (Premium+)
+    "max_candidates_per_sweep": 6,     # cap enrichment calls per sweep (~4 calls each)
+    "whale_index_refresh_secs": 3600,  # whale-index refresh hourly (~60 calls/refresh)
+    "credit_saver": False,             # Advanced: enrichment affordable; keep bundle_hunter on
+    "daily_credit_budget": 5500,       # hard stop under the ~6.6K/day Advanced ceiling
     "starting_equity_usd": 1000.0,     # paper bankroll
     # SIZER
     "equity_frac_per_trade": 0.015,    # 1.5% of equity per trade (your "1-2%")
