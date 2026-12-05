@@ -43,13 +43,17 @@ async def scheduler():
                 got = await asyncio.to_thread(pipeline.discover_wallets, feed, cfg)
                 _STATE["last_discover_result"] = got
 
-            # CREDIT GATE: Free tier is ~2.5K/month. Track calls per UTC day and
-            # pause sweeps once the daily budget is spent, so it lasts the month.
+            # CREDIT GATE: track SolanaTracker calls per UTC day and pause sweeps
+            # once the daily budget is spent, so the monthly allowance lasts.
+            # PERSISTED in the DB (kv) keyed by UTC day — a redeploy/restart must
+            # NOT reset the count to 0, or the cap is never really enforced (the
+            # bug that let 200K burn in 5 days across many deploys).
             import datetime
             today = datetime.datetime.utcnow().strftime("%Y-%m-%d")
+            credit_key = f"credit_used:{today}"
             if _STATE.get("credit_day") != today:
                 _STATE["credit_day"] = today
-                _STATE["credit_used"] = 0
+                _STATE["credit_used"] = store.kv_get(credit_key, 0)
             budget = cfg.get("daily_credit_budget", 70)
             credit_ok = _STATE.get("credit_used", 0) < budget
 
@@ -79,6 +83,12 @@ async def scheduler():
             if credit_ok and now - _STATE["last_scout"] >= interval:
                 _STATE["last_scout"] = now
                 since = now - cfg["scout_interval_secs"] * 2
+                # Snapshot the feed's lifetime call counter BEFORE the sweep; add
+                # only the delta afterwards. (Bug fix: st_calls accumulates for
+                # the life of the process and is never reset, so adding the whole
+                # value each sweep double-counted triangularly — the daily
+                # hard-stop never reflected real spend.)
+                calls_before = getattr(feed, "st_calls", 0)
                 # REST whale-index refresh is only needed as a fallback when the
                 # stream is down; when live, wallet buys stream in continuously.
                 if not stream_live and now - _STATE.get("last_whale_index", 0) >= cfg.get("whale_index_refresh_secs", 1800):
@@ -94,7 +104,8 @@ async def scheduler():
                     if res["decision"] == "buy":
                         if await asyncio.to_thread(trade.execute_buy, res, cfg):
                             bought += 1
-                _STATE["credit_used"] = _STATE.get("credit_used", 0) + getattr(feed, "st_calls", 0)
+                _STATE["credit_used"] = _STATE.get("credit_used", 0) + (getattr(feed, "st_calls", 0) - calls_before)
+                store.kv_set(credit_key, _STATE["credit_used"])   # persist across restarts
                 _STATE["last_scout_result"] = {"fresh": len(fresh), "bought": bought,
                                                "credits_today": _STATE["credit_used"], "ts": now}
                 _STATE["feed_error"] = feed.last_error

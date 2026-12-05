@@ -205,6 +205,22 @@ def recent_scribe(limit: int = 200) -> list[dict]:
         return [dict(r) for r in conn.execute(
             "SELECT * FROM scribe ORDER BY id DESC LIMIT ?", (limit,)).fetchall()]
 
+# ── kv helpers (persist small state across restarts, e.g. daily credit spend) ─
+def kv_get(key: str, default=None):
+    with db() as conn:
+        row = conn.execute("SELECT v FROM kv WHERE k=?", (key,)).fetchone()
+    if not row:
+        return default
+    try:
+        return json.loads(row["v"])
+    except Exception:
+        return default
+
+def kv_set(key: str, value):
+    with db() as conn:
+        conn.execute("INSERT OR REPLACE INTO kv (k,v) VALUES (?,?)",
+                     (key, json.dumps(value)))
+
 # ── auth (reused pattern) ─────────────────────────────────────────────────
 def new_session() -> str:
     tok = secrets.token_urlsafe(32)
