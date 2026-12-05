@@ -214,7 +214,40 @@ def api_diag():
         "rug_passed_candidates": dict(passed) if passed else {},
         "last_10_candidates": [dict(r) for r in rows],
         "feed_error": _STATE.get("feed_error"),
+        "credits_used_today": _STATE.get("credit_used", 0),
+        "daily_credit_budget": cfg.get("daily_credit_budget"),
+        "probe": _probe_data_api(),
     }
+
+
+def _probe_data_api():
+    """Live, on-demand probe of the SolanaTracker Data API so we can see the
+    REAL response instead of the silently-swallowed None that triggers the
+    Helius RPC fallback. Reports key presence (masked), HTTP status, type and
+    size of the /tokens/latest response."""
+    import os, requests
+    key = (os.environ.get("SOLANATRACKER_API_KEY", "") or "").strip()
+    masked = (key[:6] + "…" + key[-4:]) if len(key) > 12 else ("SET" if key else "EMPTY")
+    out = {"key": masked, "key_len": len(key)}
+    if not key:
+        out["error"] = "SOLANATRACKER_API_KEY is empty in the environment"
+        return out
+    try:
+        r = requests.get("https://data.solanatracker.io/tokens/latest",
+                         headers={"x-api-key": key}, timeout=12)
+        out["status"] = r.status_code
+        out["body_head"] = r.text[:200]
+        if r.status_code < 400:
+            j = r.json()
+            out["response_type"] = type(j).__name__
+            out["count"] = len(j) if isinstance(j, (list, dict)) else None
+            if isinstance(j, list) and j:
+                out["first_item_keys"] = list(j[0].keys())[:12]
+            elif isinstance(j, dict):
+                out["dict_keys"] = list(j.keys())[:12]
+    except Exception as e:
+        out["error"] = f"{type(e).__name__}: {e}"
+    return out
 
 
 # ── data APIs for the dashboard ────────────────────────────────────────────
