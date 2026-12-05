@@ -112,6 +112,16 @@ async def scheduler():
                 if _STATE["credit_used"] >= budget:
                     store.scribe("Credit", "info",
                         f"daily credit budget ({budget}) reached — pausing sweeps until tomorrow (UTC)")
+                # Monthly allowance exhausted: the Data API returns 403 and the
+                # feed goes dark. Surface it loudly (once per hour) instead of
+                # letting it masquerade as an RPC 429 in the log.
+                if feed.last_error and ("insufficient credits" in feed.last_error.lower()
+                                        or " 403" in feed.last_error):
+                    if now - _STATE.get("last_credit_warn", 0) > 3600:
+                        _STATE["last_credit_warn"] = now
+                        store.scribe("Credit", "error",
+                            "SolanaTracker monthly credits EXHAUSTED (403) — feed is "
+                            "dark until the plan renews or credits are topped up")
 
             # STOP GUARD + TP LADDER + equity snapshot, every ~20s
             if now - _STATE["last_manage"] >= 20:

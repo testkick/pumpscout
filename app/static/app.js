@@ -48,6 +48,16 @@ async function refresh(){
   $("equity").textContent = "$"+(h.equity??0).toFixed(0);
   $("open-n").textContent = h.counts?.open_positions ?? "—";
   $("realized").textContent = perf? fmt$(perf.realized):"—";
+  // CREDITS fuel gauge — used today vs daily budget; warn as it fills, flag if a
+  // Data API call is failing on credits (feed_error mentions credits/403).
+  const used = h.credits_used_today ?? 0, bud = h.daily_credit_budget ?? 0;
+  const el = $("credits");
+  el.textContent = bud ? `${used}/${bud}` : used;
+  const frac = bud ? used/bud : 0;
+  const exhausted = /insufficient credits|403/i.test(h.feed_error||"");
+  el.className = exhausted || frac>=1 ? "credit-bad" : frac>=0.8 ? "credit-warn" : "";
+  el.title = exhausted ? "Data API out of credits — feed is dark until top-up/renewal"
+           : frac>=0.8 ? "Approaching today's credit budget — sweeps pause when spent" : "";
   const healthy = h.scheduler_alive_secs_ago!=null && h.scheduler_alive_secs_ago<30;
   $("dot").className = "dot "+(healthy?"ok":"bad");
   // aggregate signals for the cards from recent candidates

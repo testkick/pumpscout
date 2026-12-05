@@ -44,6 +44,7 @@ code{color:var(--accent)}
 .tbl td{padding:8px 10px;border-bottom:1px solid var(--line)}
 .tbl tr:hover td{background:rgba(255,255,255,.02)}
 .pos{color:var(--sonar)} .neg{color:var(--red)} .mut{color:var(--muted)}
+#credits.credit-warn{color:var(--amber)} #credits.credit-bad{color:var(--red)}
 .tag{border:1px solid var(--line);border-radius:5px;padding:1px 7px;font-size:11px}
 .tag.buy{border-color:var(--sonar);color:var(--sonar)}
 .tag.skip{border-color:var(--muted);color:var(--muted)}
