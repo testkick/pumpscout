@@ -121,6 +121,37 @@ def store_watch_wallets() -> list[dict]:
         return [dict(r) for r in conn.execute("SELECT * FROM watch_wallets").fetchall()]
 
 
+def whale_sourced_candidates(cfg: dict, min_distinct_buyers: int = 1) -> list:
+    """AUTO-ACT core: turn whale activity INTO discovery, not just a score bump.
+
+    Normally the scout only sees brand-new launches (/tokens/latest), so a whale
+    buying an already-live token is invisible — the signal we most want to act on
+    slips by. Here we read the freshly-refreshed whale index and surface every
+    mint our tracked wallets bought in the window as a candidate, ranked by how
+    many distinct whales bought it (conviction). These flow through the SAME
+    evaluate_token pipeline (rug gate, holders, scoring) so a whale-followed buy
+    still has to clear the gates — we follow smart money, we don't blindly copy.
+    Returns NewToken objects, strongest conviction first."""
+    from .adapters.base import NewToken
+    since = time.time() - cfg.get("kol_window_secs", 3600)
+    with store.db() as conn:
+        rows = conn.execute("""SELECT mint,
+                   COUNT(DISTINCT wallet) AS buyers,
+                   MAX(ts) AS last_ts,
+                   SUM(usd) AS usd
+            FROM whale_buys_index
+            WHERE ts >= ?
+            GROUP BY mint
+            HAVING buyers >= ?
+            ORDER BY buyers DESC, usd DESC""",
+            (since, min_distinct_buyers)).fetchall()
+    return [NewToken(mint=r["mint"], symbol="", pool="whale-sourced",
+                     launch_ts=0.0,
+                     raw={"whale_buyers": r["buyers"], "whale_usd": r["usd"],
+                          "source": "whale"})
+            for r in rows]
+
+
 # ── 5. HOLDER FLOW ────────────────────────────────────────────────────────
 def holder_flow(feed, mint: str) -> dict:
     h = feed.holders(mint)

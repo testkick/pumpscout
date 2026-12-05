@@ -91,19 +91,42 @@ async def scheduler():
                 calls_before = getattr(feed, "st_calls", 0)
                 # REST whale-index refresh is only needed as a fallback when the
                 # stream is down; when live, wallet buys stream in continuously.
+                index_refreshed = False
                 if not stream_live and now - _STATE.get("last_whale_index", 0) >= cfg.get("whale_index_refresh_secs", 1800):
                     _STATE["last_whale_index"] = now
                     await asyncio.to_thread(pipeline.refresh_whale_index, feed, cfg)
+                    index_refreshed = True
 
                 toks = _STREAM.drain_new_tokens() if stream_live else None
                 fresh = await asyncio.to_thread(pipeline.pump_scout, feed, since, toks)
                 bought = 0
+                seen_mints = set()
                 cap = cfg.get("max_candidates_per_sweep", 8)
                 for tok in fresh[:cap]:                 # cap ST calls per sweep
+                    seen_mints.add(tok.mint)
                     res = await asyncio.to_thread(pipeline.evaluate_token, feed, tok, cfg)
                     if res["decision"] == "buy":
                         if await asyncio.to_thread(trade.execute_buy, res, cfg):
                             bought += 1
+
+                # AUTO-ACT: evaluate tokens our tracked whales just bought, as
+                # candidates in their own right (not only if they also launched
+                # fresh). Runs when the index was refreshed OR when streaming, so
+                # whale conviction drives buys. Own cap so it always gets budget.
+                whale_bought = 0
+                if index_refreshed or stream_live:
+                    wcap = cfg.get("max_whale_candidates_per_sweep", 6)
+                    wtoks = await asyncio.to_thread(pipeline.whale_sourced_candidates, cfg,
+                                cfg.get("whale_min_distinct_buyers", 1))
+                    for tok in [t for t in wtoks if t.mint not in seen_mints][:wcap]:
+                        res = await asyncio.to_thread(pipeline.evaluate_token, feed, tok, cfg)
+                        if res["decision"] == "buy":
+                            if await asyncio.to_thread(trade.execute_buy, res, cfg):
+                                whale_bought += 1
+                    if wtoks:
+                        store.scribe("WhaleAct", "info",
+                            f"evaluated {min(len(wtoks), wcap)} whale-bought tokens → {whale_bought} paper buys")
+                bought += whale_bought
                 _STATE["credit_used"] = _STATE.get("credit_used", 0) + (getattr(feed, "st_calls", 0) - calls_before)
                 store.kv_set(credit_key, _STATE["credit_used"])   # persist across restarts
                 _STATE["last_scout_result"] = {"fresh": len(fresh), "bought": bought,

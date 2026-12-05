@@ -138,6 +138,11 @@ DEFAULT_SETTINGS = {
     "scout_interval_secs": 45,         # REST discovery poll (primary path on Advanced)
     "stream_scout_interval_secs": 20,  # used only if Datastream is live (Premium+)
     "max_candidates_per_sweep": 6,     # cap enrichment calls per sweep (~4 calls each)
+    # AUTO-ACT on whales: tokens our tracked wallets bought become candidates in
+    # their own right. Own cap + a conviction floor (how many distinct whales
+    # must have bought it before we even look).
+    "max_whale_candidates_per_sweep": 6,
+    "whale_min_distinct_buyers": 1,
     # Whale-index on REST is the budget-heavy part (1 call/wallet/refresh).
     # FRESHNESS profile for sniping: 60 wallets refreshed every 30 min =
     # ~2,880/day, which fits the budget AND keeps whale buys current (a buy
