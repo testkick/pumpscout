@@ -80,6 +80,7 @@ def init():
         CREATE TABLE IF NOT EXISTS watch_wallets (
             address TEXT PRIMARY KEY,
             label TEXT, kind TEXT,     -- whale | fund | smart | kol
+            source TEXT,               -- discover | phantom | manual
             added REAL
         );
         CREATE INDEX IF NOT EXISTS idx_cand_mint ON candidates(mint);
@@ -97,6 +98,15 @@ def init():
         CREATE INDEX IF NOT EXISTS idx_wbi_mint ON whale_buys_index(mint);
         CREATE INDEX IF NOT EXISTS idx_wbi_ts ON whale_buys_index(ts);
         """)
+    # Schema migration: add watch_wallets.source to pre-existing DBs.
+    with db() as conn:
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(watch_wallets)").fetchall()}
+        if "source" not in cols:
+            conn.execute("ALTER TABLE watch_wallets ADD COLUMN source TEXT")
+            # backfill: anything already there was discovered or hand-added
+            conn.execute("UPDATE watch_wallets SET source='discover' WHERE source IS NULL AND kind='smart'")
+            conn.execute("UPDATE watch_wallets SET source='manual' WHERE source IS NULL")
+
     # Settings migration. Lifts an existing DB onto the current plan's tuning.
     # Each rule only fires if the stored value is a KNOWN prior default, so a
     # value the user tuned by hand is left alone. Rules are cumulative across

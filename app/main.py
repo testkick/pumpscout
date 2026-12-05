@@ -369,12 +369,19 @@ def api_performance(request: Request):
 @app.post("/api/wallets/import")
 async def api_import_wallets(request: Request):
     require(request); body = await request.json()
-    rows = body.get("wallets", [])   # [{address,label,kind}]
+    rows = body.get("wallets", [])   # [{address,label,kind,source?}]
+    # default source: 'phantom' when the caller says so, else 'manual'. Never
+    # 'discover' from import, so auto-discovery's label-refresh leaves these be.
+    default_source = body.get("source", "manual")
     with store.db() as conn:
         for w in rows:
             if not w.get("address"): continue
-            conn.execute("INSERT OR REPLACE INTO watch_wallets (address,label,kind,added) VALUES (?,?,?,?)",
-                         (w["address"].strip(), w.get("label",""), w.get("kind","whale"), time.time()))
+            conn.execute("""INSERT INTO watch_wallets (address,label,kind,source,added)
+                VALUES (?,?,?,?,?)
+                ON CONFLICT(address) DO UPDATE SET
+                    label=excluded.label, kind=excluded.kind, source=excluded.source""",
+                (w["address"].strip(), w.get("label",""), w.get("kind","whale"),
+                 w.get("source", default_source), time.time()))
     return {"ok": True, "count": len(rows)}
 
 @app.post("/api/wallets/discover")

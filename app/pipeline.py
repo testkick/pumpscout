@@ -31,8 +31,11 @@ def discover_wallets(feed, cfg: dict) -> int:
     added = 0
     with store.db() as conn:
         for w in found:
-            conn.execute("""INSERT INTO watch_wallets (address,label,kind,added)
-                VALUES (?,?,?,?) ON CONFLICT(address) DO UPDATE SET label=excluded.label""",
+            # Insert discovered wallets as source='discover'. On conflict only
+            # refresh the label — never clobber kind/source of a wallet a user
+            # imported (e.g. a Phantom-featured whale keeps its source).
+            conn.execute("""INSERT INTO watch_wallets (address,label,kind,source,added)
+                VALUES (?,?,?,'discover',?) ON CONFLICT(address) DO UPDATE SET label=excluded.label""",
                 (w["address"], w.get("label",""), w.get("kind","smart"), time.time()))
             added += 1
     store.scribe("Discover", "act", f"watch list refreshed: {added} top-PnL wallets")

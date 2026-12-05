@@ -71,9 +71,10 @@
   </section>
 
   <section id="tab-wallets" class="panel hidden">
-    <p class="hint">Paste wallets to watch — one per line as <code>address,label,kind</code> (kind = whale / fund / smart / kol). These feed WHALE WATCH and KOL WATCH.</p>
+    <p class="hint">Paste wallets to watch — one per line as <code>address,label,kind</code> (kind = whale / fund / smart / kol). These feed WHALE WATCH + KOL WATCH, and any token they buy is auto-evaluated (AUTO-ACT). The blended watch list = auto-discovered leaderboard + your Phantom-featured imports.</p>
     <textarea id="wallet-input" rows="8" placeholder="7xKX...abc,AlphaFund,fund&#10;9pQm...def,CryptoKOL,kol"></textarea>
     <button id="wallet-save">Import wallets</button>
+    <button id="wallet-save-phantom">Import as Phantom-featured</button>
     <button id="wallet-discover">Auto-discover top wallets</button>
     <span id="wallet-note" class="hint"></span>
     <div id="wallet-list" class="scribe"></div>

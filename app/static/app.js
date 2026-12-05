@@ -115,8 +115,10 @@ async function loadScribe(){
 }
 async function loadWallets(){
   const {wallets} = await api("/api/wallets");
-  $("wallet-list").innerHTML = `<div class="hint">${wallets.length} wallets tracked</div>`+
-    wallets.map(w=>`<div class="row"><span class="m">${esc(w.kind)}</span><span>${esc(w.label||w.address.slice(0,8))}</span><span class="t">${esc(w.address.slice(0,16))}…</span></div>`).join("");
+  const by = {}; wallets.forEach(w=>{const s=w.source||"manual"; by[s]=(by[s]||0)+1;});
+  const summary = Object.entries(by).map(([s,n])=>`${n} ${s}`).join(" · ");
+  $("wallet-list").innerHTML = `<div class="hint">${wallets.length} wallets tracked${summary?` (${esc(summary)})`:""}</div>`+
+    wallets.map(w=>`<div class="row"><span class="m">${esc(w.kind)}</span><span class="m src-${esc(w.source||'manual')}">${esc(w.source||"manual")}</span><span>${esc(w.label||w.address.slice(0,8))}</span><span class="t">${esc(w.address.slice(0,16))}…</span></div>`).join("");
 }
 $("wallet-discover").onclick = async ()=>{
   $("wallet-note").textContent = "discovering top-PnL wallets…";
@@ -125,14 +127,22 @@ $("wallet-discover").onclick = async ()=>{
     loadWallets();
   }catch{ $("wallet-note").textContent="discover failed"; }
 };
-$("wallet-save").onclick = async ()=>{
-  const rows = $("wallet-input").value.trim().split("\n").filter(Boolean).map(l=>{
+function parseWalletInput(){
+  return $("wallet-input").value.trim().split("\n").filter(Boolean).map(l=>{
     const [address,label,kind]=l.split(",").map(x=>x&&x.trim());
     return {address,label:label||"",kind:kind||"whale"};
   });
-  await api("/api/wallets/import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({wallets:rows})});
-  $("wallet-note").textContent = `imported ${rows.length}`; loadWallets();
-};
+}
+async function importWallets(source){
+  const rows = parseWalletInput();
+  if(!rows.length){ $("wallet-note").textContent="nothing to import"; return; }
+  await api("/api/wallets/import",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({wallets:rows, source})});
+  $("wallet-note").textContent = `imported ${rows.length} (${source})`;
+  $("wallet-input").value=""; loadWallets();
+}
+$("wallet-save").onclick = ()=>importWallets("manual");
+$("wallet-save-phantom").onclick = ()=>importWallets("phantom");
 
 async function loadPerformance(){
   let p; try{ p = await api("/api/performance"); }catch{ return; }
