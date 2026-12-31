@@ -116,7 +116,7 @@ def init():
         "daily_credit_budget": ({70, 5000, 5500}, DEFAULT_SETTINGS["daily_credit_budget"]),
         "scout_interval_secs": ({900}, DEFAULT_SETTINGS["scout_interval_secs"]),
         "max_candidates_per_sweep": ({8}, DEFAULT_SETTINGS["max_candidates_per_sweep"]),
-        "whale_index_refresh_secs": ({600, 3600}, DEFAULT_SETTINGS["whale_index_refresh_secs"]),
+        "whale_index_refresh_secs": ({600, 1800}, DEFAULT_SETTINGS["whale_index_refresh_secs"]),
         "credit_saver": ({True}, DEFAULT_SETTINGS["credit_saver"]),
         "min_score": ({4.0}, DEFAULT_SETTINGS["min_score"]),
         "watch_wallet_target": ({60, 210}, DEFAULT_SETTINGS["watch_wallet_target"]),
@@ -158,7 +158,13 @@ DEFAULT_SETTINGS = {
     # ~2,880/day, which fits the budget AND keeps whale buys current (a buy
     # you hear about 2h late is useless for a 30-min memecoin). Freshness beats
     # breadth on REST; the real breadth+freshness combo needs Datastream.
-    "whale_index_refresh_secs": 1800,  # refresh every 30 min
+    # Whale-index is the heavy cost: 1 call/wallet/refresh. At 115 wallets,
+    # every 30min = 5,520/day — over budget before scout+enrichment, so it
+    # front-loaded and the hard-stop paused sweeps by midday. Every 60min =
+    # 2,760/day, which (with scout ~1,920 + enrichment) fits 6,200/day and
+    # runs ALL day. The scoring window is a full hour, so a 60-min refresh
+    # keeps whale buys fresh enough.
+    "whale_index_refresh_secs": 3600,  # refresh every 60 min (budget-smoothed)
     "kol_window_secs": 3600,           # score on whale/KOL buys in the last hour
     "credit_saver": False,             # Advanced: enrichment affordable; keep bundle_hunter on
     # Base load (discovery ~1,920 + whale-index ~2,880 = ~4,800/day) leaves the
