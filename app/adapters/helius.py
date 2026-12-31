@@ -286,8 +286,16 @@ class HeliusFeed(Feed):
                     # {address,symbol}}, volume:{usd}, time}. There is no side
                     # field — a BUY is when the wallet RECEIVED the non-SOL token
                     # (to.token is the memecoin, from.token is SOL/stable).
-                    to_tok = ((t.get("to") or {}).get("token") or {})
-                    mint = to_tok.get("address") or to_tok.get("mint")
+                    # Real ST /wallet/{w}/trades shape (verified via probe):
+                    #   {tx, from:{address,amount,token:{name,symbol}},
+                    #    to:{address,amount,token:{name,symbol}}, price, volume, time}
+                    # The MINT is to.address (to.token is name/symbol metadata only,
+                    # with NO address). A BUY = the wallet received a non-quote
+                    # token. volume is a top-level number (USD). The old parser
+                    # read to.token.address (always None) + volume.usd (always
+                    # None), so all 771 trades were silently discarded.
+                    to_side = t.get("to") or {}
+                    mint = to_side.get("address") or (to_side.get("token") or {}).get("address")
                     if not mint or mint in _QUOTE_MINTS:
                         continue   # received SOL/USDC = a sell, not a buy
                     ts = t.get("time") or t.get("timestamp") or 0
