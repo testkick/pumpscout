@@ -55,6 +55,8 @@ class HeliusFeed(Feed):
         self.s.headers.update({"Content-Type": "application/json"})
         self.rate_limited = False
         self.st_calls = 0          # SolanaTracker Data API calls this session (credit meter)
+        self._st_last = 0.0        # timestamp of last ST call (for pacing)
+        self.ST_MIN_INTERVAL = 0.22  # ~4.5 req/s — under ST's rate limit even bursting 115 wallets
         self.rpc_calls = 0
         self.RPC_CALL_BUDGET = 120        # hard cap on getTransaction calls per sweep
         self.RPC_CALL_DELAY = 0.12        # ~8 req/s, under the base-tier limit
@@ -143,12 +145,27 @@ class HeliusFeed(Feed):
                         "feePayer": fee_payer, "tokenTransfers": transfers})
         return out
 
-    def _st(self, path: str, **params):
+    def _st(self, path: str, _retry: bool = True, **params):
         if not ST_KEY:
             return None
+        # Pace calls so a burst (e.g. refreshing 115 wallet-trade endpoints in a
+        # loop) stays under SolanaTracker's per-second rate limit. Without this
+        # ~112 of 115 calls 429'd, returned None, and fell through to the Helius
+        # RPC (which also 429'd) — leaving the whale index empty and every
+        # candidate scoring 0.
+        import time as _t
+        wait = self.ST_MIN_INTERVAL - (_t.time() - self._st_last)
+        if wait > 0:
+            _t.sleep(wait)
+        self._st_last = _t.time()
         try:
             r = self.s.get(f"{ST_API}{path}", params=params,
                            headers={"x-api-key": ST_KEY}, timeout=12)
+            self.st_calls += 1
+            if r.status_code == 429 and _retry:
+                # brief backoff, one retry — handles an occasional burst spike
+                _t.sleep(1.2)
+                return self._st(path, _retry=False, **params)
             if r.status_code >= 400:
                 self.last_error = f"solanatracker {path} {r.status_code}: {r.text[:140]}"
                 return None
