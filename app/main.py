@@ -256,12 +256,46 @@ def api_diag():
         "whale_index_refresh_secs": cfg.get("whale_index_refresh_secs"),
         "last_whale_index_secs_ago": round(now - _STATE.get("last_whale_index", 0)) if _STATE.get("last_whale_index") else "never run",
         "rug_passed_candidates": dict(passed) if passed else {},
+        "wallet_probe": _probe_wallet_trades(),
         "last_10_candidates": [dict(r) for r in rows],
         "feed_error": _STATE.get("feed_error"),
         "credits_used_today": _STATE.get("credit_used", 0),
         "daily_credit_budget": cfg.get("daily_credit_budget"),
         "probe": _probe_data_api(),
     }
+
+
+def _probe_wallet_trades():
+    """Hit /wallet/{w}/trades for a real tracked wallet and report the RAW
+    result, so we can tell apart: 429 (rate limit), 200-but-empty (wallets
+    simply haven't bought in the window), or a shape mismatch. This is the
+    exact call the whale-index refresh makes."""
+    import os, requests
+    key = (os.environ.get("SOLANATRACKER_API_KEY", "") or "").strip()
+    with store.db() as conn:
+        row = conn.execute("SELECT address FROM watch_wallets LIMIT 1").fetchone()
+    if not row:
+        return {"error": "no watch wallets"}
+    w = row["address"]
+    out = {"wallet": w[:8] + "…"}
+    if not key:
+        out["error"] = "no key"; return out
+    try:
+        r = requests.get(f"https://data.solanatracker.io/wallet/{w}/trades",
+                         headers={"x-api-key": key}, timeout=12)
+        out["status"] = r.status_code
+        out["body_head"] = r.text[:220]
+        if r.status_code < 400:
+            j = r.json()
+            trades = j.get("trades") if isinstance(j, dict) else (j if isinstance(j, list) else None)
+            out["response_type"] = type(j).__name__
+            out["top_keys"] = list(j.keys())[:10] if isinstance(j, dict) else None
+            out["trade_count"] = len(trades) if isinstance(trades, list) else None
+            if isinstance(trades, list) and trades:
+                out["first_trade_keys"] = list(trades[0].keys())[:14]
+    except Exception as e:
+        out["error"] = f"{type(e).__name__}: {e}"
+    return out
 
 
 def _probe_data_api():
