@@ -367,6 +367,9 @@ def api_performance(request: Request):
             "SELECT ts,equity,realized FROM pnl_snapshots ORDER BY ts ASC").fetchall()]
         closed_rows = [dict(r) for r in conn.execute(
             "SELECT pnl, close_reason FROM positions WHERE status='closed'").fetchall()]
+        # A/B: closed P&L split by what triggered the buy and what signal led it
+        ab_rows = [dict(r) for r in conn.execute(
+            "SELECT pnl, trigger_source, signal_lead FROM positions WHERE status='closed'").fetchall()]
         open_n = conn.execute("SELECT COUNT(*) n FROM positions WHERE status='open'").fetchone()["n"]
         # candidate funnel (SCRIBE / candidates give the whole decision story)
         scouted = conn.execute("SELECT COUNT(DISTINCT mint) n FROM tokens").fetchone()["n"]
@@ -381,6 +384,22 @@ def api_performance(request: Request):
     losses = [p for p in pnls if p < 0]
     from collections import Counter
     reasons = Counter(c["close_reason"] or "?" for c in closed_rows)
+
+    def _breakdown(rows, key):
+        groups = {}
+        for r in rows:
+            g = r.get(key) or "unknown"
+            groups.setdefault(g, []).append(r["pnl"] or 0)
+        out = {}
+        for g, ps in groups.items():
+            w = [p for p in ps if p > 0]; l = [p for p in ps if p < 0]
+            out[g] = {"n": len(ps), "wins": len(w), "losses": len(l),
+                      "win_rate": round(len(w)/len(ps)*100, 1) if ps else None,
+                      "net": round(sum(ps), 2),
+                      "avg_win": round(sum(w)/len(w), 2) if w else 0.0,
+                      "avg_loss": round(sum(l)/len(l), 2) if l else 0.0}
+        return out
+
     return {
         "snapshots": snaps,
         "equity": round(trade.current_equity(cfg), 2),
@@ -396,6 +415,9 @@ def api_performance(request: Request):
         "close_reasons": dict(reasons),
         "funnel": {"scouted": scouted, "evaluated": evaluated, "bought": bought,
                    "rug_blocked": rug_blocked, "bundle_blocked": bundle_blocked},
+        # A/B breakdowns: which trigger source and which signal lead actually wins
+        "by_trigger_source": _breakdown(ab_rows, "trigger_source"),
+        "by_signal_lead": _breakdown(ab_rows, "signal_lead"),
     }
 
 

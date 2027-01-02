@@ -178,6 +178,21 @@ async function loadPerformance(){
   $("funnel").innerHTML = stages.map(([l,n,c])=>`<div class="bar">
     <span class="lab">${l}</span><span class="track"><span class="fill ${c}" style="width:${(n||0)/top*100}%"></span></span>
     <span class="n">${n||0}</span></div>`).join("");
+
+  // A/B: win rate + net P&L by what triggered the buy (whale index vs scout feed)
+  const ab = el => { const host=$(el[0]); const data=el[1]; const title=el[2];
+    const keys=Object.keys(data||{});
+    if(!keys.length){ host.innerHTML=`<div class="hint">${title}: no closed trades yet.</div>`; return; }
+    host.innerHTML = `<div class="hint">${title}</div>` + keys.sort((a,b)=>(data[b].n)-(data[a].n)).map(k=>{
+      const d=data[k]; const cls=d.net>0?"good":d.net<0?"bad":"";
+      const wr=d.win_rate==null?"—":d.win_rate+"%";
+      return `<div class="row"><span class="m">${esc(k)}</span>`+
+        `<span>${d.n} trades · ${wr} win</span>`+
+        `<span class="t ${cls}">net $${d.net>=0?"+":""}${d.net} · avg win $${d.avg_win} / loss $${d.avg_loss}</span></div>`;
+    }).join("");
+  };
+  ab(["ab-trigger", p.by_trigger_source, "By trigger source (whale index vs scout feed)"]);
+  ab(["ab-signal", p.by_signal_lead, "By leading signal"]);
 }
 
 function drawEquity(snaps, start){

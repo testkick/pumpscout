@@ -60,7 +60,10 @@ def init():
             realized_usd REAL DEFAULT 0,
             last_price REAL, pnl REAL,
             status TEXT,               -- open | closed
-            close_reason TEXT, closed_ts REAL
+            close_reason TEXT, closed_ts REAL,
+            trigger_source TEXT,       -- whale | scout (what surfaced the token)
+            signal_lead TEXT,          -- whale | holder | bounce | mixed (what carried the score)
+            entry_signals TEXT         -- JSON snapshot of the signal breakdown at entry
         );
 
         -- SCRIBE: every decision, verbatim, append-only
@@ -106,6 +109,17 @@ def init():
             # backfill: anything already there was discovered or hand-added
             conn.execute("UPDATE watch_wallets SET source='discover' WHERE source IS NULL AND kind='smart'")
             conn.execute("UPDATE watch_wallets SET source='manual' WHERE source IS NULL")
+
+    # Schema migration: add position trigger-source tagging (A/B the signals).
+    with db() as conn:
+        pcols = {r["name"] for r in conn.execute("PRAGMA table_info(positions)").fetchall()}
+        for col in ("trigger_source", "signal_lead", "entry_signals"):
+            if col not in pcols:
+                conn.execute(f"ALTER TABLE positions ADD COLUMN {col} TEXT")
+        # Backfill existing positions as 'unknown' so old trades don't skew the
+        # per-source stats with a wrong label.
+        conn.execute("UPDATE positions SET trigger_source='unknown' WHERE trigger_source IS NULL")
+        conn.execute("UPDATE positions SET signal_lead='unknown' WHERE signal_lead IS NULL")
 
     # Settings migration. Lifts an existing DB onto the current plan's tuning.
     # Each rule only fires if the stored value is a KNOWN prior default, so a

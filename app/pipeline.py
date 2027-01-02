@@ -226,5 +226,14 @@ def evaluate_token(feed, tok, cfg: dict) -> dict:
              sig["bundle_clusters"], score, decision, reason))
     store.scribe("Score", "act" if decision == "buy" else "skip",
                  f"{sym or mint[:8]} → {decision} ({reason})", mint=mint, symbol=sym, data=sig)
+    # A/B tagging: trigger_source = what SURFACED the token (whale index vs the
+    # scout's launch feed); signal_lead = which signal contributed most to the
+    # score. Lets Performance compare whale-followed buys vs holder/bounce buys.
+    trigger_source = "whale" if tok.pool == "whale-sourced" else "scout"
+    contrib = {"whale": min(sig["whale_buys"], 3), "kol": min(sig["kol_buys"], 2),
+               "holder": (1 if sig["new_holders"] >= 20 else 0) + (1 if sig["buy_pressure"] >= 0.6 else 0),
+               "bounce": sig["bounce"]}
+    signal_lead = max(contrib, key=contrib.get) if any(contrib.values()) else "none"
     return {"mint": mint, "symbol": sym, "price": mk["price"],
-            "score": score, "decision": decision, "reason": reason, "sig": sig}
+            "score": score, "decision": decision, "reason": reason, "sig": sig,
+            "trigger_source": trigger_source, "signal_lead": signal_lead}

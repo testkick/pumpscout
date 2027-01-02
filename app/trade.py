@@ -56,12 +56,16 @@ def execute_buy(cand: dict, cfg: dict) -> dict | None:
     # simulated fill (≈100ms) — slippage applied on the buy
     fill = price * (1 + cfg.get("sim_slippage", 0.01))
     tokens = usd / fill
+    import json as _json
     with store.db() as conn:
         conn.execute("""INSERT INTO positions
-            (ts,mint,symbol,mode,entry_price,usd,tokens,equity_frac,peak_price,last_price,pnl,status)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?, 'open')""",
+            (ts,mint,symbol,mode,entry_price,usd,tokens,equity_frac,peak_price,last_price,pnl,status,
+             trigger_source,signal_lead,entry_signals)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?, 'open', ?,?,?)""",
             (time.time(), mint, sym, "dry_run" if cfg["dry_run"] else "live",
-             fill, usd, tokens, cfg["equity_frac_per_trade"], fill, fill, 0.0))
+             fill, usd, tokens, cfg["equity_frac_per_trade"], fill, fill, 0.0,
+             cand.get("trigger_source", "scout"), cand.get("signal_lead", "none"),
+             _json.dumps(cand.get("sig", {}))))
     store.scribe("Executor", "act",
                  f"BUY {sym or mint[:8]} ${usd:.2f} @ {fill:.8f} ({tokens:.0f} tokens)",
                  mint=mint, symbol=sym, data={"usd": usd, "fill": fill})
